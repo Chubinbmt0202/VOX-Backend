@@ -2,6 +2,15 @@ const jwt = require("jsonwebtoken");
 const { prisma } = require("../config/database");
 const { getJwtSecret } = require("../config/security");
 
+function isTokenVersionValid(tokenVersion, userTokenVersion) {
+  const version = tokenVersion === undefined ? 0 : tokenVersion;
+  return (
+    Number.isSafeInteger(version) &&
+    version >= 0 &&
+    version === userTokenVersion
+  );
+}
+
 async function authenticate(request, response, next) {
   const match = /^Bearer ([^\s]+)$/.exec(request.get("authorization") || "");
   if (!match) {
@@ -36,10 +45,14 @@ async function authenticate(request, response, next) {
   try {
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
-      select: { id: true, status: true },
+      select: { id: true, status: true, tokenVersion: true },
     });
 
-    if (!user || user.status !== "ACTIVE") {
+    if (
+      !user ||
+      user.status !== "ACTIVE" ||
+      !isTokenVersionValid(payload.tokenVersion, user.tokenVersion)
+    ) {
       return response.status(401).json({
         error: { message: "The access token is invalid or expired." },
       });
@@ -52,4 +65,4 @@ async function authenticate(request, response, next) {
   }
 }
 
-module.exports = { authenticate };
+module.exports = { authenticate, isTokenVersionValid };

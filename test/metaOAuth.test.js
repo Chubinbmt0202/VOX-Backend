@@ -4,6 +4,8 @@ const {
   buildAuthorizationUrl,
   consumeAuthorizationState,
   createAuthorizationRequest,
+  describeThreadsScopes,
+  getThreadsFrontendRedirectUrl,
 } = require("../src/modules/meta/metaOAuth.service");
 
 test("Threads authorization uses the Threads API authorize endpoint and threads_basic", () => {
@@ -22,7 +24,10 @@ test("Threads authorization uses the Threads API authorize endpoint and threads_
     "https://example.ngrok-free.app/api/meta/oauth/threads/callback",
   );
   assert.equal(authorizationUrl.searchParams.get("response_type"), "code");
-  assert.equal(authorizationUrl.searchParams.get("scope"), "threads_basic");
+  assert.equal(
+    authorizationUrl.searchParams.get("scope"),
+    "threads_basic,threads_content_publish,threads_delete",
+  );
   assert.equal(authorizationUrl.searchParams.get("state"), "oauth-state");
 });
 
@@ -59,6 +64,51 @@ test("generated Threads OAuth state can be verified by the callback", async () =
       } else {
         process.env[key] = value;
       }
+    }
+  }
+});
+
+test("Threads scopes are logged with their current app capabilities", () => {
+  assert.deepEqual(
+    describeThreadsScopes([
+      "threads_basic",
+      "threads_content_publish",
+      "threads_delete",
+    ]),
+    [
+      {
+        scope: "threads_basic",
+        description:
+          "Read the connected Threads profile's basic fields (ID and username).",
+      },
+      {
+        scope: "threads_content_publish",
+        description:
+          "Publish content on the connected Threads profile.",
+      },
+      {
+        scope: "threads_delete",
+        description:
+          "Delete content from the connected Threads profile.",
+      },
+    ],
+  );
+});
+
+test("Threads callback redirects to the configured frontend route", () => {
+  const previousFrontendUrl = process.env.FRONTEND_URL;
+  process.env.FRONTEND_URL = "http://localhost:5173";
+
+  try {
+    assert.equal(
+      getThreadsFrontendRedirectUrl(),
+      "http://localhost:5173/shopee-api-settings?threads=connected",
+    );
+  } finally {
+    if (previousFrontendUrl === undefined) {
+      delete process.env.FRONTEND_URL;
+    } else {
+      process.env.FRONTEND_URL = previousFrontendUrl;
     }
   }
 });

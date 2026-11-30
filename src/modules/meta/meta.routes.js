@@ -1,10 +1,12 @@
 const express = require("express");
 const { authenticate } = require("../../shared/middleware/authenticate");
+const { prisma } = require("../../shared/config/database");
 const {
   ThreadsApiError,
   completeAuthorization,
   consumeAuthorizationState,
   createAuthorizationRequest,
+  getThreadsFrontendRedirectUrl,
 } = require("./metaOAuth.service");
 
 const router = express.Router();
@@ -13,8 +15,47 @@ function getQueryString(value) {
   return typeof value === "string" ? value : "";
 }
 
+router.get("/connections", authenticate, async (request, response, next) => {
+  try {
+    const connections = await prisma.metaConnection.findMany({
+      where: { userId: request.user.id },
+      orderBy: { updatedAt: "desc" },
+      select: {
+        id: true,
+        provider: true,
+        tokenExpiresAt: true,
+        status: true,
+        scopes: true,
+        lastSyncedAt: true,
+        lastError: true,
+        createdAt: true,
+        updatedAt: true,
+        accounts: {
+          select: {
+            id: true,
+            platform: true,
+            externalAccountId: true,
+            externalAccountName: true,
+            isEnabled: true,
+            tokenExpiresAt: true,
+            lastSyncedAt: true,
+            lastError: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+
+    return response.json({ connections });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.post("/connect", authenticate, async (request, response, next) => {
   try {
+    getThreadsFrontendRedirectUrl();
     const result = await createAuthorizationRequest(request.user.id);
     return response.status(201).json(result);
   } catch (error) {
@@ -51,6 +92,7 @@ router.get("/oauth/threads/callback", async (request, response, next) => {
       });
     }
 
+    const frontendRedirectUrl = getThreadsFrontendRedirectUrl();
     const result = await completeAuthorization(savedState.userId, code);
     const accounts = Array.isArray(result.accounts) ? result.accounts : [];
 
@@ -61,6 +103,8 @@ router.get("/oauth/threads/callback", async (request, response, next) => {
         userId: savedState.userId,
         connectionId: result.connectionId,
         accountCount: accounts.length,
+        requestedScopes: result.scopes,
+        permissions: result.permissions,
         accounts: accounts.map((account) => ({
           platform: account.platform,
           accountId: account.externalAccountId,
@@ -69,10 +113,7 @@ router.get("/oauth/threads/callback", async (request, response, next) => {
       }),
     );
 
-    return response.json({
-      status: "connected",
-      ...result,
-    });
+    return response.redirect(303, frontendRedirectUrl);
   } catch (error) {
     if (error instanceof ThreadsApiError) {
       console.error(

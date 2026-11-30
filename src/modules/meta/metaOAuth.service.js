@@ -5,11 +5,47 @@ const { encryptToken, validateEncryptionKey } = require("../../shared/utils/toke
 
 const stateLifetimeMs = 60 * 60 * 1000;
 const maxStateLength = 2048;
-const threadsScopes = ["threads_basic"];
+const threadsScopes = ["threads_basic", "threads_content_publish", "threads_delete"];
+const threadsScopeDescriptions = {
+  threads_basic:
+    "Read the connected Threads profile's basic fields (ID and username).",
+  threads_content_publish:
+    "Publish content on the connected Threads profile.",
+  threads_delete:
+    "Delete content from the connected Threads profile.",
+};
 const threadsGraphHost = "graph.threads.net";
 const threadsAuthorizeUrl = "https://threads.net/oauth/authorize";
 
 class ThreadsApiError extends Error {}
+
+function describeThreadsScopes(scopes) {
+  return scopes.map((scope) => ({
+    scope,
+    description:
+      threadsScopeDescriptions[scope] ??
+      "No capability description is configured for this scope.",
+  }));
+}
+
+function getThreadsFrontendRedirectUrl() {
+  const configuredUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+  const frontendUrl = new URL(configuredUrl);
+
+  if (
+    !["http:", "https:"].includes(frontendUrl.protocol) ||
+    frontendUrl.username ||
+    frontendUrl.password
+  ) {
+    const error = new Error("FRONTEND_URL must be an absolute HTTP(S) URL.");
+    error.status = 503;
+    throw error;
+  }
+
+  const redirectUrl = new URL("/shopee-api-settings", frontendUrl.origin);
+  redirectUrl.searchParams.set("threads", "connected");
+  return redirectUrl.toString();
+}
 
 function getThreadsConfig() {
   const config = {
@@ -238,6 +274,7 @@ async function saveConnection({ userId, accessToken, expiresIn, account }) {
       id: true,
       provider: true,
       tokenExpiresAt: true,
+      scopes: true,
       accounts: {
         select: {
           id: true,
@@ -253,6 +290,8 @@ async function saveConnection({ userId, accessToken, expiresIn, account }) {
     connectionId: connection.id,
     provider: connection.provider,
     tokenExpiresAt: connection.tokenExpiresAt,
+    scopes: connection.scopes,
+    permissions: describeThreadsScopes(connection.scopes),
     accounts: connection.accounts,
   };
 }
@@ -276,4 +315,6 @@ module.exports = {
   completeAuthorization,
   consumeAuthorizationState,
   createAuthorizationRequest,
+  describeThreadsScopes,
+  getThreadsFrontendRedirectUrl,
 };

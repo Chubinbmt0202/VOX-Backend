@@ -3,13 +3,14 @@ const express = require("express");
 const jwt = require("jsonwebtoken");
 const { prisma } = require("../../shared/config/database");
 const { getJwtSecret } = require("../../shared/config/security");
+const { authenticate } = require("../../shared/middleware/authenticate");
 
 const router = express.Router();
 const passwordMinLength = 12;
 const passwordMaxBytes = 72;
 
-function createAccessToken(userId, secret) {
-  return jwt.sign({}, secret, {
+function createAccessToken(userId, secret, tokenVersion) {
+  return jwt.sign({ tokenVersion }, secret, {
     algorithm: "HS256",
     audience: "vox-api",
     expiresIn: "1h",
@@ -23,8 +24,7 @@ function isValidEmail(email) {
 }
 
 router.post("/register", async (request, response, next) => {
-  const body =
-    request.body && typeof request.body === "object" ? request.body : {};
+  const body = request.body && typeof request.body === "object" ? request.body : {};
   const email =
     typeof body.email === "string"
       ? body.email.trim().toLowerCase()
@@ -54,12 +54,12 @@ router.post("/register", async (request, response, next) => {
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await prisma.user.create({
       data: { email, passwordHash },
-      select: { id: true, email: true },
+      select: { id: true, email: true, tokenVersion: true },
     });
 
     return response.status(201).json({
-      user,
-      accessToken: createAccessToken(user.id, secret),
+      user: { id: user.id, email: user.email },
+      accessToken: createAccessToken(user.id, secret, user.tokenVersion),
       tokenType: "Bearer",
       expiresIn: 3600,
     });
@@ -75,8 +75,8 @@ router.post("/register", async (request, response, next) => {
 });
 
 router.post("/login", async (request, response, next) => {
-  const body =
-    request.body && typeof request.body === "object" ? request.body : {};
+  const body = request.body && typeof request.body === "object" ? request.body : {};
+  console.log("Login request body:", body); // Debugging line
   const email =
     typeof body.email === "string"
       ? body.email.trim().toLowerCase()
@@ -112,9 +112,24 @@ router.post("/login", async (request, response, next) => {
 
     return response.json({
       user: { id: user.id, email: user.email },
-      accessToken: createAccessToken(user.id, secret),
+      accessToken: createAccessToken(user.id, secret, user.tokenVersion),
       tokenType: "Bearer",
       expiresIn: 3600,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/logout", authenticate, async (request, response, next) => {
+  try {
+    await prisma.user.update({
+      where: { id: request.user.id },
+      data: { tokenVersion: { increment: 1 } },
+    });
+
+    return response.json({
+      message: "Logged out successfully. All access tokens are now invalid.",
     });
   } catch (error) {
     return next(error);
