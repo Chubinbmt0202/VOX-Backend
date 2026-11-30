@@ -1,0 +1,83 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum MetaPlatform {
+  FACEBOOK_PAGE
+  INSTAGRAM_BUSINESS
+  THREADS
+}
+
+enum MetaOAuthProvider {
+  FACEBOOK
+  INSTAGRAM
+  THREADS
+}
+
+enum MetaConnectionStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+  ERROR
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  metaConnections MetaConnection[]
+}
+
+model MetaConnection {
+  id                   String               @id @default(cuid())
+  userId               String
+  accessTokenEncrypted String // Token đã mã hóa (AES-256-GCM)
+  tokenExpiresAt       DateTime? // Thời điểm hết hạn token
+  provider             MetaOAuthProvider
+  graphApiVersion      String               @default("v27.0")
+  scopes               String[] // Danh sách quyền đã cấp
+  status               MetaConnectionStatus @default(ACTIVE)
+  lastSyncedAt         DateTime?
+  lastError            String?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accounts MetaAccount[]
+
+  @@unique([userId, provider])
+}
+
+model MetaAccount {
+  id                   String       @id @default(cuid())
+  connectionId         String
+  platform             MetaPlatform
+  externalAccountId    String
+  externalAccountName  String
+  accessTokenEncrypted String?
+  tokenExpiresAt       DateTime?
+  isEnabled            Boolean      @default(true)
+  lastSyncedAt         DateTime?
+  lastError            String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  connection MetaConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, platform, externalAccountId])
+  @@index([connectionId])
+}
