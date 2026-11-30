@@ -3,7 +3,8 @@ const { prisma } = require("../../shared/config/database");
 const { getJwtSecret } = require("../../shared/config/security");
 const { encryptToken, validateEncryptionKey } = require("../../shared/utils/tokenEncryption");
 
-const stateLifetimeMs = 10 * 60 * 1000;
+const stateLifetimeMs = 60 * 60 * 1000;
+const maxStateLength = 2048;
 const threadsScopes = ["threads_basic"];
 const threadsGraphHost = "graph.threads.net";
 const threadsAuthorizeUrl = "https://threads.net/oauth/authorize";
@@ -65,7 +66,7 @@ async function createAuthorizationRequest(userId) {
 }
 
 async function consumeAuthorizationState(state) {
-  if (typeof state !== "string" || state.length > 128) {
+  if (typeof state !== "string" || state.length > maxStateLength) {
     return null;
   }
 
