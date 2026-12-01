@@ -1,7 +1,11 @@
 const jwt = require("jsonwebtoken");
 const { prisma } = require("../../shared/config/database");
 const { getJwtSecret } = require("../../shared/config/security");
-const { encryptToken, validateEncryptionKey } = require("../../shared/utils/tokenEncryption");
+const {
+  decryptToken,
+  encryptToken,
+  validateEncryptionKey,
+} = require("../../shared/utils/tokenEncryption");
 
 const stateLifetimeMs = 60 * 60 * 1000;
 const maxStateLength = 2048;
@@ -18,6 +22,13 @@ const threadsGraphHost = "graph.threads.net";
 const threadsAuthorizeUrl = "https://threads.net/oauth/authorize";
 
 class ThreadsApiError extends Error {}
+
+class ThreadsPostError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function describeThreadsScopes(scopes) {
   return scopes.map((scope) => ({
@@ -309,12 +320,135 @@ async function completeAuthorization(userId, code) {
   });
 }
 
+async function publishPost(userId, { text, imageUrl } = {}) {
+  const hasText = typeof text === "string" && Boolean(text.trim());
+  if (
+    (text !== undefined &&
+      (typeof text !== "string" || text.length > 500 || (text.length > 0 && !hasText))) ||
+    (!imageUrl && !hasText)
+  ) {
+    throw new ThreadsPostError(
+      400,
+      "Provide text of up to 500 characters, an image URL, or both.",
+    );
+  }
+
+  if (imageUrl !== undefined) {
+    let parsedImageUrl;
+    try {
+      parsedImageUrl = new URL(imageUrl);
+    } catch {
+      throw new ThreadsPostError(400, "The image URL must be a valid HTTPS URL.");
+    }
+
+    if (
+      typeof imageUrl !== "string" ||
+      imageUrl.length > 2048 ||
+      parsedImageUrl.protocol !== "https:" ||
+      parsedImageUrl.username ||
+      parsedImageUrl.password
+    ) {
+      throw new ThreadsPostError(400, "The image URL must be a valid HTTPS URL.");
+    }
+  }
+
+  const connection = await prisma.metaConnection.findFirst({
+    where: {
+      userId,
+      provider: "THREADS",
+      status: "ACTIVE",
+    },
+    select: {
+      accessTokenEncrypted: true,
+      tokenExpiresAt: true,
+      graphApiVersion: true,
+      scopes: true,
+      accounts: {
+        where: { platform: "THREADS", isEnabled: true },
+        take: 1,
+        select: {
+          externalAccountId: true,
+          accessTokenEncrypted: true,
+          tokenExpiresAt: true,
+        },
+      },
+    },
+  });
+
+  const account = connection && connection.accounts[0];
+  if (!connection || !account) {
+    throw new ThreadsPostError(
+      404,
+      "No active Threads account is connected.",
+    );
+  }
+
+  if (!connection.scopes.includes("threads_content_publish")) {
+    throw new ThreadsPostError(
+      403,
+      "The connected Threads account does not have permission to publish posts.",
+    );
+  }
+
+  const tokenExpiresAt = account.tokenExpiresAt || connection.tokenExpiresAt;
+  if (tokenExpiresAt && tokenExpiresAt <= new Date()) {
+    throw new ThreadsPostError(
+      409,
+      "The Threads access token has expired. Reconnect the Threads account.",
+    );
+  }
+
+  const accessToken = decryptToken(
+    account.accessTokenEncrypted || connection.accessTokenEncrypted,
+  );
+  const apiVersion = connection.graphApiVersion || "v1.0";
+  const apiBase = `https://${threadsGraphHost}/${apiVersion}/${account.externalAccountId}`;
+  const createPostParams = {
+    media_type: imageUrl ? "IMAGE" : "TEXT",
+    access_token: accessToken,
+  };
+  if (hasText) {
+    createPostParams.text = text;
+  }
+  if (imageUrl) {
+    createPostParams.image_url = imageUrl;
+  }
+  const createPostForm = new URLSearchParams(createPostParams);
+  const container = await requestJson(`${apiBase}/threads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: createPostForm,
+  });
+
+  if (container.id === undefined || container.id === null) {
+    throw new ThreadsApiError("Threads did not return a post container.");
+  }
+
+  const publishPostForm = new URLSearchParams({
+    creation_id: String(container.id),
+    access_token: accessToken,
+  });
+  const publishedPost = await requestJson(`${apiBase}/threads_publish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: publishPostForm,
+  });
+
+  if (publishedPost.id === undefined || publishedPost.id === null) {
+    throw new ThreadsApiError("Threads did not return the published post ID.");
+  }
+
+  return { id: String(publishedPost.id) };
+}
+
 module.exports = {
   ThreadsApiError,
+  ThreadsPostError,
   buildAuthorizationUrl,
   completeAuthorization,
   consumeAuthorizationState,
   createAuthorizationRequest,
   describeThreadsScopes,
   getThreadsFrontendRedirectUrl,
+  publishPost,
 };

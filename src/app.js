@@ -7,6 +7,7 @@ const morgan = require("morgan");
 const { prisma } = require("./shared/config/database");
 const authRoutes = require("./modules/auth/auth.routes");
 const metaRoutes = require("./modules/meta/meta.routes");
+const shopeeRoutes = require("./modules/shopee/shopee.routes");
 
 const app = express();
 
@@ -27,6 +28,7 @@ app.use(
 
 app.use("/api/auth", authRoutes);
 app.use("/api/meta", metaRoutes);
+app.use("/api/shopee", shopeeRoutes);
 
 app.get("/health", (_request, response) => {
   response.json({

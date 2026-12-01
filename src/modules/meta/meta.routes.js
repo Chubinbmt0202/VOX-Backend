@@ -3,13 +3,41 @@ const { authenticate } = require("../../shared/middleware/authenticate");
 const { prisma } = require("../../shared/config/database");
 const {
   ThreadsApiError,
+  ThreadsPostError,
   completeAuthorization,
   consumeAuthorizationState,
   createAuthorizationRequest,
   getThreadsFrontendRedirectUrl,
+  publishPost,
 } = require("./metaOAuth.service");
 
 const router = express.Router();
+
+router.post("/threads/posts", authenticate, async (request, response, next) => {
+  const body =
+    request.body && typeof request.body === "object" && !Array.isArray(request.body)
+      ? request.body
+      : {};
+
+  try {
+    const post = await publishPost(request.user.id, body);
+    return response.status(201).json({ post });
+  } catch (error) {
+    if (error instanceof ThreadsPostError) {
+      return response.status(error.status).json({
+        error: { message: error.message },
+      });
+    }
+
+    if (error instanceof ThreadsApiError) {
+      return response.status(502).json({
+        error: { message: "Threads rejected the post." },
+      });
+    }
+
+    return next(error);
+  }
+});
 
 function getQueryString(value) {
   return typeof value === "string" ? value : "";
