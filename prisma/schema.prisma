@@ -40,7 +40,8 @@ model User {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
-  metaConnections MetaConnection[]
+  metaConnections      MetaConnection[]
+  threadsPostSnapshots ThreadsPostSnapshot[]
 }
 
 model MetaConnection {
@@ -81,4 +82,20 @@ model MetaAccount {
 
   @@unique([connectionId, platform, externalAccountId])
   @@index([connectionId])
+}
+
+model ThreadsPostSnapshot {
+  id            String   @id @default(cuid())
+  userId        String
+  postId        String
+  capturedAt    DateTime @default(now())
+  likeCount     Int      @default(0)
+  replyCount    Int      @default(0)
+  repostCount   Int      @default(0)
+  quoteCount    Int      @default(0)
+  followerCount Int?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, postId, capturedAt])
 }
