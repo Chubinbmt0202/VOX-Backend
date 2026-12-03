@@ -3,6 +3,7 @@ const { test } = require("node:test");
 const {
   createAffiliateAuthorization,
   extractShopeeProductIds,
+  normalizeManualShopeeProduct,
   resolveShopeeProduct,
   ShopeeResolveError,
 } = require("../src/modules/shopee/shopeeAffiliate.service");
@@ -44,6 +45,79 @@ test("extracts product IDs from supported Shopee product URL formats", () => {
       new URL("https://shopee.vn/a-product-i.123456789.23456789012"),
     ),
     { shopId: "123456789", itemId: "23456789012" },
+  );
+});
+
+test("normalizes manually entered product information without network access", () => {
+  const product = normalizeManualShopeeProduct({
+    url: "https://shopee.vn/product/123456789/23456789012",
+    name: "  Jacket  ",
+    imageUrl: "https://images.example.test/jacket.jpg",
+    images: ["https://images.example.test/jacket.jpg", "https://images.example.test/back.jpg"],
+    price: 249000,
+    originalPrice: 399000,
+    commissionRate: 12.5,
+    sales: 1540,
+    rating: 4.9,
+    shopName: "  Shop  ",
+  });
+
+  assert.deepEqual(product, {
+    itemId: "23456789012",
+    shopId: "123456789",
+    name: "Jacket",
+    imageUrl: "https://images.example.test/jacket.jpg",
+    images: [
+      "https://images.example.test/jacket.jpg",
+      "https://images.example.test/back.jpg",
+    ],
+    price: 249000,
+    originalPrice: 399000,
+    discountPercent: 37.59,
+    commissionRate: 12.5,
+    commissionAmount: 31125,
+    sales: 1540,
+    rating: 4.9,
+    shopName: "Shop",
+    productUrl: "https://shopee.vn/product/123456789/23456789012",
+    affiliateShortUrl: null,
+    subId1: null,
+    subId2: null,
+    subId3: null,
+    subId4: null,
+    source: "manual",
+  });
+});
+
+test("rejects incomplete or unsafe manually entered product data", () => {
+  assert.throws(
+    () =>
+      normalizeManualShopeeProduct({
+        url: "https://shopee.vn/product/123/456",
+        name: "Jacket",
+        imageUrl: "https://images.example.test/jacket.jpg",
+      }),
+    (error) => error instanceof ShopeeResolveError && error.status === 400,
+  );
+  assert.throws(
+    () =>
+      normalizeManualShopeeProduct({
+        url: "https://example.com/product/123/456",
+        name: "Jacket",
+        imageUrl: "https://images.example.test/jacket.jpg",
+        price: 100,
+      }),
+    (error) => error instanceof ShopeeResolveError && error.status === 400,
+  );
+  assert.throws(
+    () =>
+      normalizeManualShopeeProduct({
+        url: "https://shopee.vn/product/123/456",
+        name: "Jacket",
+        imageUrl: "javascript:alert(1)",
+        price: 100,
+      }),
+    (error) => error instanceof ShopeeResolveError && error.status === 400,
   );
 });
 

@@ -44,6 +44,230 @@ function parseShopeeUrl(value) {
   return url;
 }
 
+function parseManualNumber(value, field, { min = 0, max = Number.MAX_SAFE_INTEGER, integer = false } = {}) {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < min ||
+    value > max ||
+    (integer && !Number.isInteger(value))
+  ) {
+    throw new ShopeeResolveError(400, `Field '${field}' has an invalid value.`);
+  }
+
+  return value;
+}
+
+function parseOptionalHttpsUrl(value, field) {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  if (typeof value !== "string" || value.length > 2048) {
+    throw new ShopeeResolveError(400, `Field '${field}' must be a valid HTTPS URL.`);
+  }
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ShopeeResolveError(400, `Field '${field}' must be a valid HTTPS URL.`);
+  }
+
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new ShopeeResolveError(400, `Field '${field}' must be a valid HTTPS URL.`);
+  }
+
+  return url.toString();
+}
+
+function normalizeManualShopeeProduct(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new ShopeeResolveError(400, "A product object is required.");
+  }
+  if (input.source !== undefined && input.source !== "manual") {
+    throw new ShopeeResolveError(400, "Field 'source' must be 'manual'.");
+  }
+
+  const productUrl = parseShopeeUrl(input.url).toString();
+  if (
+    typeof input.name !== "string" ||
+    !input.name.trim() ||
+    input.name.trim().length > 500
+  ) {
+    throw new ShopeeResolveError(400, "Field 'name' must contain 1 to 500 characters.");
+  }
+
+  const imageUrls = input.images === undefined
+    ? []
+    : input.images;
+  if (
+    !Array.isArray(imageUrls) ||
+    imageUrls.length > 10 ||
+    imageUrls.some((image) => typeof image !== "string" || !image.trim())
+  ) {
+    throw new ShopeeResolveError(400, "Field 'images' must contain at most 10 image URLs.");
+  }
+
+  const images = imageUrls.map((image, index) =>
+    parseOptionalHttpsUrl(image, `images[${index}]`),
+  );
+  const imageUrl = parseOptionalHttpsUrl(input.imageUrl, "imageUrl") || images[0];
+  if (!imageUrl) {
+    throw new ShopeeResolveError(400, "Provide 'imageUrl' or at least one entry in 'images'.");
+  }
+  if (images.length === 0) {
+    images.push(imageUrl);
+  } else if (!images.includes(imageUrl)) {
+    images.unshift(imageUrl);
+  }
+
+  const maxCurrencyValue = 999999999999.99;
+  const price = parseManualNumber(input.price, "price", {
+    max: maxCurrencyValue,
+  });
+  if (price === null) {
+    throw new ShopeeResolveError(400, "Field 'price' is required.");
+  }
+
+  const originalPrice = parseManualNumber(input.originalPrice, "originalPrice", {
+    max: maxCurrencyValue,
+  });
+  const discountPercent = parseManualNumber(
+    input.discountPercent,
+    "discountPercent",
+    { max: 100 },
+  );
+  const commissionRate = parseManualNumber(
+    input.commissionRate,
+    "commissionRate",
+    { max: 100 },
+  );
+  const commissionAmount = parseManualNumber(
+    input.commissionAmount,
+    "commissionAmount",
+    { max: maxCurrencyValue },
+  );
+  const sales = parseManualNumber(input.sales, "sales", {
+    max: 2147483647,
+    integer: true,
+  });
+  const rating = parseManualNumber(input.rating, "rating", {
+    max: 5,
+  });
+
+  if (originalPrice !== null && originalPrice < price) {
+    throw new ShopeeResolveError(400, "Field 'originalPrice' cannot be lower than 'price'.");
+  }
+  if (
+    typeof input.shopName === "string" &&
+    input.shopName.length > 200
+  ) {
+    throw new ShopeeResolveError(400, "Field 'shopName' cannot exceed 200 characters.");
+  }
+  if (
+    input.shopName !== undefined &&
+    input.shopName !== null &&
+    typeof input.shopName !== "string"
+  ) {
+    throw new ShopeeResolveError(400, "Field 'shopName' must be a string.");
+  }
+
+  const subIds = {};
+  for (const field of ["subId1", "subId2", "subId3", "subId4"]) {
+    const value = input[field];
+    if (value === undefined || value === null || value === "") {
+      subIds[field] = null;
+      continue;
+    }
+
+    if (typeof value !== "string" || value.trim().length > 255) {
+      throw new ShopeeResolveError(
+        400,
+        `Field '${field}' must be a string of at most 255 characters.`,
+      );
+    }
+
+    subIds[field] = value.trim() || null;
+  }
+
+  const affiliateShortUrl =
+    parseOptionalHttpsUrl(input.affiliateShortUrl, "affiliateShortUrl");
+  if (affiliateShortUrl) {
+    const affiliateHost = new URL(affiliateShortUrl).hostname.toLowerCase();
+    if (!shortShopeeHosts.has(affiliateHost)) {
+      throw new ShopeeResolveError(
+        400,
+        "Field 'affiliateShortUrl' must use s.shopee.vn or shope.ee.",
+      );
+    }
+  }
+
+  let ids = { itemId: null, shopId: null };
+  try {
+    ids = extractShopeeProductIds(new URL(productUrl));
+  } catch (error) {
+    if (!(error instanceof ShopeeResolveError)) {
+      throw error;
+    }
+  }
+
+  for (const field of ["itemId", "shopId"]) {
+    if (input[field] !== undefined && input[field] !== null) {
+      if (
+        typeof input[field] !== "string" &&
+        (!Number.isSafeInteger(input[field]) || input[field] < 0)
+      ) {
+        throw new ShopeeResolveError(400, `Field '${field}' must be a string or number.`);
+      }
+
+      const value = String(input[field]);
+      if (!/^\d{1,20}$/.test(value)) {
+        throw new ShopeeResolveError(400, `Field '${field}' must contain numeric digits.`);
+      }
+      ids[field] = value;
+    }
+  }
+
+  const calculatedDiscount =
+    originalPrice !== null && originalPrice > 0
+      ? Math.round(((originalPrice - price) / originalPrice) * 10000) / 100
+      : null;
+  const calculatedCommission =
+    commissionRate !== null
+      ? Math.round(((price * commissionRate) / 100 + Number.EPSILON) * 100) /
+        100
+      : null;
+
+  return {
+    itemId: ids.itemId,
+    shopId: ids.shopId,
+    name: input.name.trim(),
+    imageUrl,
+    images,
+    price,
+    originalPrice,
+    discountPercent: discountPercent ?? calculatedDiscount,
+    commissionRate,
+    commissionAmount: commissionAmount ?? calculatedCommission,
+    sales,
+    rating,
+    shopName: input.shopName?.trim() || null,
+    productUrl,
+    affiliateShortUrl:
+      affiliateShortUrl ||
+      (shortShopeeHosts.has(new URL(productUrl).hostname.toLowerCase())
+        ? productUrl
+        : null),
+    ...subIds,
+    source: "manual",
+  };
+}
+
 function extractShopeeProductIds(url) {
   const productPath =
     /\/product\/(\d{1,20})\/(\d{1,20})(?:\/|$)/.exec(url.pathname);
@@ -306,6 +530,7 @@ module.exports = {
   ShopeeResolveError,
   createAffiliateAuthorization,
   extractShopeeProductIds,
+  normalizeManualShopeeProduct,
   normalizeProduct,
   parseShopeeUrl,
   resolveShopeeProduct,

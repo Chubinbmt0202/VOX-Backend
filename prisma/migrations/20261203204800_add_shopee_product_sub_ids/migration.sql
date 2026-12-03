@@ -1,0 +1,5 @@
+ALTER TABLE "ShopeeProduct"
+ADD COLUMN "subId1" TEXT,
+ADD COLUMN "subId2" TEXT,
+ADD COLUMN "subId3" TEXT,
+ADD COLUMN "subId4" TEXT;

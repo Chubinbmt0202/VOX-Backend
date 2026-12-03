@@ -42,6 +42,7 @@ model User {
 
   metaConnections      MetaConnection[]
   threadsPostSnapshots ThreadsPostSnapshot[]
+  shopeeProducts       ShopeeProduct[]
 }
 
 model MetaConnection {
@@ -98,4 +99,36 @@ model ThreadsPostSnapshot {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, postId, capturedAt])
+}
+
+model ShopeeProduct {
+  id                String   @id @default(cuid())
+  userId            String
+  itemId            String?
+  shopId            String?
+  productUrl        String
+  name              String
+  imageUrl          String
+  images            String[]
+  price             Decimal  @db.Decimal(14, 2)
+  originalPrice     Decimal? @db.Decimal(14, 2)
+  discountPercent   Decimal? @db.Decimal(5, 2)
+  commissionRate    Decimal? @db.Decimal(7, 4)
+  commissionAmount  Decimal? @db.Decimal(14, 2)
+  sales             Int?
+  rating            Decimal? @db.Decimal(3, 2)
+  shopName          String?
+  affiliateShortUrl String?
+  subId1            String?
+  subId2            String?
+  subId3            String?
+  subId4            String?
+  isPosted          Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, itemId, shopId])
 }
